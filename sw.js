@@ -1,91 +1,47 @@
-const CACHE = 'collect-v35'; // رقم كاش جديد لإجبار التحديث
-const SHELL = [
-  './',
-  'index.html',
-  'login.html',
-  'manifest.json',
-  'css/base.css',
-  'css/components.css',
-  'css/collector.css',
-  'js/core/config.js',
-  'js/core/compress.js',
-  'js/core/crypto.js',
-  'js/core/db.js',
-  'js/core/normalize.js',
-  'js/core/utils.js',
-  'js/collector/app.js',
-  'js/collector/unlock.js',
-  'js/collector/fileLoader.js',
-  'js/collector/browse.js',
-  'js/collector/payment.js',
-  'js/collector/ledger.js',
-  'js/collector/lock.js',
-  'js/collector/monthly.js',
-  'js/collector/exportExcel.js',
-  'js/collector/snapshots.js', // تأكد من وجود هذا الملف في المسار الصحيح
-  'pages/print.html',
-  'pages/reading.html',
-  'js/collector/search.js',
-  'js/collector/personal.js',
-  'js/collector/export.js',
-  'js/collector/reconcile.js',
-  'js/collector/updateCheck.js',
-  'js/collector/buttons.js',
-  'js/collector/details.js',
-  'js/collector/names.js',
-  'icons/icon-192.png',
-  'icons/icon-512.png'
-];
+const CACHE = 'collect-v11';
 
-self.addEventListener('install', function(e){
+self.addEventListener('install', e => {
   self.skipWaiting();
+});
+
+self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.open(CACHE).then(function(cache){
-      // التعديل الجذري: استخدام allSettled بدلاً من addAll
-      // بحيث إذا فشل ملف واحد (404)، لا يفشل الكاش بالكامل
-      return Promise.allSettled(
-        SHELL.map(function(url){
-          return cache.add(url).catch(function(err){
-            console.warn('⚠️ ملف مفقود (404) لم يتم تخزينه:', url);
-          });
+    caches.keys().then(keys => {
+      return Promise.all(
+        keys.map(key => {
+          if (key !== CACHE) return caches.delete(key);
         })
       );
-    })
+    }).then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('activate', function(e){
-  e.waitUntil((async function(){
-    var keys = await caches.keys();
-    await Promise.all(keys.filter(function(k){ return k !== CACHE; }).map(function(k){ return caches.delete(k); }));
-    await self.clients.claim();
-    var cs = await self.clients.matchAll({type: 'window'});
-    cs.forEach(function(c){ c.postMessage({type: 'RELOAD'}); });
-  })());
-});
+// استراتيجية ذكية: احفظ أي ملف يطلبه التطبيق (JS, CSS, HTML, Images)
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
 
-self.addEventListener('message', function(e){
-  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
-});
+  e.respondWith(
+    caches.match(e.request).then(cachedRes => {
+      // إذا كان الملف موجوداً في الكاش، أعده فوراً (هذا يجعله يفتح بسرعة وبدون إنترنت)
+      if (cachedRes) {
+        return cachedRes;
+      }
 
-self.addEventListener('fetch', function(e){
-  var u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  if (u.pathname.indexOf('/data/') >= 0 || u.pathname.endsWith('version.json')){
-    e.respondWith(fetch(e.request, {cache: 'no-store'}));
-    return;
-  }
-  e.respondWith((async function(){
-    var cached = await caches.match(e.request);
-    if (cached) return cached;
-    try{
-      var r = await fetch(e.request);
-      var c = r.clone();
-      caches.open(CACHE).then(function(x){ return x.put(e.request, c); });
-      return r;
-    }catch(err){
-      if (e.request.mode === 'navigate') return caches.match('index.html');
-      return new Response('', {status: 404});
-    }
-  })());
+      // إذا لم يكن موجوداً، احضره من الشبكة واحفظه للمرة القادمة
+      return fetch(e.request).then(res => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const resClone = res.clone();
+          caches.open(CACHE).then(cache => {
+            cache.put(e.request, resClone);
+          });
+        }
+        return res;
+      }).catch(() => {
+        // إذا انقطع الإنترنت وطلب المستخدم صفحة، أعد له الصفحة الرئيسية
+        if (e.request.mode === 'navigate') {
+          return caches.match('./index.html') || caches.match('./login.html');
+        }
+      });
+    })
+  );
 });
